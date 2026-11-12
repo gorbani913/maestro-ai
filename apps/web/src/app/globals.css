@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+:root { color-scheme: light; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: #f6f6f0; color: #152b31; font-family: Arial, Helvetica, sans-serif; }
+.serif { font-family: Georgia, 'Times New Roman', serif; }
+.eyebrow { display: flex; align-items: center; gap: .65rem; font-size: .65rem; font-weight: 600; letter-spacing: .15em; text-transform: uppercase; color: #37645e; }
+.status-dot { height: .4rem; width: .4rem; border-radius: 50%; background: #41796d; }
+.brand-mark { display: grid; height: 2.1rem; width: 2.1rem; place-items: center; border-radius: .5rem; background: #173f3c; color: #f6f6f0; font-family: Georgia, serif; }
+.nav-link:hover { text-decoration: underline; text-underline-offset: .3rem; }
+.workflow-board { position: relative; padding: 2rem; border: 1px solid #d9e2dc; border-radius: 1.5rem; background: #fcfcf9; box-shadow: 0 24px 70px -40px #365b53; }
+.workflow-node { display: flex; align-items: center; gap: .9rem; border: 1px solid #e1e5e1; border-radius: .8rem; background: white; padding: 1rem; font-size: .875rem; }
+.node-icon { display: grid; width: 2.3rem; height: 2.3rem; flex-shrink: 0; place-items: center; background: #f0f2ee; border-radius: .65rem; color: #326256; }
+.workflow-line { margin-left: 1.8rem; height: 1.5rem; border-left: 1px solid #bccbc5; }
+.skip-link { position: absolute; top: -100px; left: 1rem; z-index: 50; background: white; padding: .75rem; }
+.skip-link:focus { top: 1rem; }
+:focus-visible { outline: 3px solid #218370; outline-offset: 5px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media (max-width: 400px) { .workflow-board { padding: 1.2rem; } }

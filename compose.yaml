@@ -1,0 +1,152 @@
+name: maestro-ai
+
+x-node-health: &node-health
+  test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+  interval: 10s
+  timeout: 5s
+  start_period: 20s
+  retries: 12
+
+services:
+  postgres:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/postgres/Dockerfile
+    environment:
+      POSTGRES_USER: maestro_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Run scripts/New-LocalSecrets.ps1}
+      MORTGAGE_DB_PASSWORD: ${MORTGAGE_DB_PASSWORD:?Missing mortgage database secret}
+      INTEGRATIONS_DB_PASSWORD: ${INTEGRATIONS_DB_PASSWORD:?Missing integrations database secret}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:?Missing AI database secret}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maestro_admin -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    environment:
+      RABBITMQ_DEFAULT_USER: maestro_admin
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_ADMIN_PASSWORD:?Missing RabbitMQ admin secret}
+    ports: ["127.0.0.1:15672:15672"]
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [backend]
+    restart: unless-stopped
+
+  rabbitmq-bootstrap:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/rabbitmq/Dockerfile
+    environment:
+      RABBITMQ_ADMIN_PASSWORD: ${RABBITMQ_ADMIN_PASSWORD:?Missing RabbitMQ admin secret}
+      MORTGAGE_RABBITMQ_PASSWORD: ${MORTGAGE_RABBITMQ_PASSWORD:?Missing publisher secret}
+      INTEGRATIONS_RABBITMQ_PASSWORD: ${INTEGRATIONS_RABBITMQ_PASSWORD:?Missing consumer secret}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks: [backend]
+    restart: "no"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: apps/api-gateway/Dockerfile
+    environment:
+      SERVICE_NAME: api-gateway
+    ports: ["127.0.0.1:3001:3000"]
+    healthcheck: *node-health
+    networks: [edge, backend]
+    restart: unless-stopped
+
+  mortgage-core:
+    build:
+      context: .
+      dockerfile: services/mortgage-core/Dockerfile
+    environment:
+      SERVICE_NAME: mortgage-core
+      DB_HOST: postgres
+      DB_NAME: mortgage_core
+      DB_USER: mortgage_core
+      DB_PASSWORD: ${MORTGAGE_DB_PASSWORD:?Missing mortgage database secret}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: mortgage_publisher
+      RABBITMQ_PASSWORD: ${MORTGAGE_RABBITMQ_PASSWORD:?Missing publisher secret}
+      INTERNAL_SERVICE_TOKEN: ${MORTGAGE_SERVICE_TOKEN:?Missing mortgage service token}
+    ports: ["127.0.0.1:3002:3000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq-bootstrap:
+        condition: service_completed_successfully
+    healthcheck: *node-health
+    networks: [backend]
+    restart: unless-stopped
+
+  integrations:
+    build:
+      context: .
+      dockerfile: services/integrations/Dockerfile
+    environment:
+      SERVICE_NAME: integrations
+      DB_HOST: postgres
+      DB_NAME: integrations
+      DB_USER: integrations
+      DB_PASSWORD: ${INTEGRATIONS_DB_PASSWORD:?Missing integrations database secret}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: integrations_consumer
+      RABBITMQ_PASSWORD: ${INTEGRATIONS_RABBITMQ_PASSWORD:?Missing consumer secret}
+      INTERNAL_SERVICE_TOKEN: ${INTEGRATIONS_SERVICE_TOKEN:?Missing integrations service token}
+    ports: ["127.0.0.1:3003:3000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq-bootstrap:
+        condition: service_completed_successfully
+    healthcheck: *node-health
+    networks: [backend]
+    restart: unless-stopped
+
+  ai-agents:
+    build:
+      context: .
+      dockerfile: services/ai-agents/Dockerfile
+    environment:
+      DB_HOST: postgres
+      DB_NAME: ai_agents
+      DB_USER: ai_agents
+      DB_PASSWORD: ${AI_DB_PASSWORD:?Missing AI database secret}
+      INTERNAL_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Missing AI service token}
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [edge]
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  edge:
+  backend:
