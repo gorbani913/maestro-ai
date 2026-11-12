@@ -35,13 +35,42 @@ def main():
     correlation_id = str(uuid.uuid4())
     headers = {"Authorization": "Bearer " + token, "x-correlation-id": correlation_id}
     receipt_headers = {"Authorization": "Bearer " + env["INTEGRATIONS_SERVICE_TOKEN"], "x-correlation-id": correlation_id}
-    for port in [3001, 3002, 3003, 8000]:
+    for port in [3001, 3002, 3003, 3004, 8000]:
         status, body, response_headers = request(f"http://127.0.0.1:{port}/health", headers={"x-correlation-id": correlation_id})
         assert status == 200 and json.loads(body)["status"] == "ok"
         assert response_headers["x-correlation-id"] == correlation_id
     _, html, _ = request("http://127.0.0.1:3000")
     assert b"Maestro" in html and b"One clear direction" in html
     print("PASS: frontend and all backend health endpoints")
+
+    # Identity fixtures exist only in unit tests. Neither headers nor service tokens
+    # may turn the public gateway into an unauthenticated entitlement oracle.
+    for product, service_port, token_key in [
+        ("mortgage", 3002, "MORTGAGE_SERVICE_TOKEN"),
+        ("realty", 3004, "REALTY_SERVICE_TOKEN"),
+    ]:
+        service_headers = {"Authorization": "Bearer " + env[token_key], "x-correlation-id": correlation_id}
+        _, body, _ = request(f"http://127.0.0.1:{service_port}/api/v1/internal/capabilities", headers=service_headers)
+        assert json.loads(body) == {"product": product, "service": product + "-core", "customerDataEnabled": False}
+        try:
+            request(f"http://127.0.0.1:3001/api/v1/{product}/capabilities", headers={
+                **service_headers, "x-tenant-id": str(uuid.uuid4()), "x-products": "complete", "x-role": "admin",
+            })
+            raise AssertionError("Unverified product request was accepted")
+        except HTTPError as error:
+            assert error.code == 401
+    try:
+        request("http://127.0.0.1:3004/api/v1/internal/capabilities", headers=headers)
+        raise AssertionError("Mortgage credential was accepted at Realty")
+    except HTTPError as error:
+        assert error.code == 401
+    for path in ["/api/v1/realty/borrowers", "/api/v1/mortgage/borrowers", "/api/v1/internal/borrowers"]:
+        try:
+            request("http://127.0.0.1:3004" + path, headers={"Authorization": "Bearer " + env["REALTY_SERVICE_TOKEN"]})
+            raise AssertionError("Realty exposed a mortgage data path")
+        except HTTPError as error:
+            assert error.code == 404
+    print("PASS: both product service boundaries authenticated; public product routes deny unverified identities; Realty has no mortgage data paths")
 
     publisher = "http://127.0.0.1:3002/api/v1/internal/synthetic-events"
     for bad_headers in [{}, {"x-tenant-id": str(uuid.uuid4())}]:

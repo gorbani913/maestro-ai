@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/
 COPY apps/api-gateway/package.json ./apps/api-gateway/
 COPY services/mortgage-core/package.json ./services/mortgage-core/
+COPY services/realty-core/package.json ./services/realty-core/
 COPY services/integrations/package.json ./services/integrations/
 COPY packages/contracts/package.json ./packages/contracts/
 RUN npm ci --workspace @maestro/web --include-workspace-root=false

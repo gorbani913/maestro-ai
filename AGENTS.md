@@ -18,6 +18,9 @@
 - AI may suggest actions but cannot mutate authoritative mortgage data directly or hold core database credentials.
 - Do not log secrets, authorization headers, PII, payloads, raw exceptions, or connection strings.
 - Preserve per-service database and RabbitMQ least-privilege permissions.
+- Follow docs/product-architecture.md: Mortgage and Realty own separate domains/databases; Complete enables two entitlements, never a permission bypass.
+- Keep identity fixtures in tests only. Production product routes deny access until verified identity/membership and authoritative entitlements exist.
+- Cross-product access requires explicit source-owned grants and an allowlisted projection; never expose mortgage financial fields through Realty.
 
 ## APIs and event reliability
 - Version application endpoints under /api/v1; keep /health probe-compatible.

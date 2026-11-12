@@ -24,3 +24,5 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT ALL ON SCHEMA public TO :"owner";
 SQL
 done
+
+bash /opt/maestro/provision-realty.sh
