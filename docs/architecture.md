@@ -2,13 +2,16 @@
 
 This milestone establishes explicit deployment, ownership, and trust boundaries. It handles no real customer or mortgage data and implements no user authentication.
 
+The platform now has Mortgage and Realty product boundaries and Mortgage, Realty, and Complete commercial offerings. See [product architecture](product-architecture.md) for the shared tenant/identity model, entitlement rules, collaboration privacy, and future subscription design.
+
 ## Deployment units and data ownership
 
 | Unit | Responsibility | Data and privileges |
 | --- | --- | --- |
 | Web | Next.js/TypeScript/Tailwind landing page | No backend secrets or database |
-| API gateway | Public versioned boundary; health/metadata only | Stateless; no database, broker, or service credentials |
+| API gateway | Public metadata and two product capability boundaries; identity resolver denies access until authentication exists | Stateless; two destination service tokens, no database/broker credentials |
 | Mortgage core | Future authoritative mortgage workflows; synthetic publisher today | Owns mortgage_core database and role |
+| Realty core | Future Realty workflows; health and internal capabilities today | Owns realty_core database and role; no Mortgage or AMQP credentials |
 | Integrations | Future adapters; validates events and persists synthetic receipts today | Owns integrations database and role |
 | AI agents | FastAPI/Pydantic boundary; health and disabled capabilities today | Owns ai_agents database and role; no mortgage access |
 | PostgreSQL | Shared local server, isolated logical databases | Administrator access restricted to infrastructure |
@@ -20,7 +23,10 @@ Each application has an independent Dockerfile and entry point. The root build c
 ```mermaid
 flowchart LR
   Browser --> Web
-  Browser --> Gateway["Gateway: v1 metadata only"]
+  Browser --> Gateway["Gateway: metadata and guarded product boundaries"]
+  Gateway -.->|identity adapter required| Core
+  Gateway -.->|identity adapter required| Realty["Realty core"]
+  Realty --> RDB[("realty_core database")]
   Smoke["Local synthetic smoke client"] -->|service credential| Core["Mortgage core"]
   Core -->|confirmed v1 event| Rabbit["RabbitMQ"]
   Rabbit -->|manual acknowledgement| Integrations
@@ -29,28 +35,30 @@ flowchart LR
   AI["AI agents: isolated capabilities"] --> ADB[("ai_agents database")]
 ```
 
-This diagram reflects current behavior. Gateway forwarding, customer routes, model inference, and external connections are not implemented.
+Solid lines show available foundation behavior. Dashed product routes remain denied by the runtime identity resolver; tests inject trusted synthetic contexts to exercise their policies. Customer data routes, model inference, and external connections are not implemented.
 
 Database initialization revokes PUBLIC privileges and default-database CONNECT, assigns independent owners/passwords, and grants each public schema only to its owner. Service roles cannot create roles/databases and are not superusers. Applications never query another service's database.
 
-Only integrations currently stores data: synthetic_event_receipts, keyed by (consumer_name, tenant_id, event_id). A single atomic INSERT records the receipt and entire synthetic side effect. ON CONFLICT leaves an existing receipt unchanged. Mortgage/AI databases are reserved and health-checked, without borrower/model tables.
+Only integrations currently stores data: synthetic_event_receipts, keyed by (consumer_name, tenant_id, event_id). A single atomic INSERT records the receipt and entire synthetic side effect. ON CONFLICT leaves an existing receipt unchanged. Mortgage/Realty/AI databases are reserved and health-checked, without borrower/property/model tables. The additive Realty provisioning script supports existing volumes without removing data or rotating passwords.
 
 Separate service databases do not isolate tenants. Authenticated tenant resolution, membership checks, tenant-scoped queries/constraints, and any row-level security must precede customer data. Startup CREATE TABLE IF NOT EXISTS is sufficient only for this fixture; use explicit versioned migrations and separate migration credentials before schema evolution or authoritative data.
 
 ## HTTP and trust boundaries
 
-Business/internal endpoints use /api/v1. Operational GET /health remains unversioned for probes. Core/integrations health verifies owned PostgreSQL access and an established AMQP channel; AI health verifies its own database. Dependency failures return 503.
+Business/internal endpoints use /api/v1. Operational GET /health remains unversioned for probes. Mortgage/integrations health verifies owned PostgreSQL access and an established AMQP channel; Realty and AI health verify their own databases. Dependency failures return 503.
 
 Current endpoints:
 
 - Gateway GET /api/v1: public foundation metadata; tenant routes disabled.
+- Gateway GET /api/v1/mortgage/capabilities and /api/v1/realty/capabilities: product/permission guards; runtime requests return 401 pending authentication.
+- Mortgage and Realty GET /api/v1/internal/capabilities: destination-token-protected metadata only.
 - Mortgage POST /api/v1/internal/synthetic-events: accepts only optional UUID eventId. Tenant and payload are server-generated fixtures.
 - Integrations GET /api/v1/internal/synthetic-events/:eventId: reads only the fixed synthetic tenant's receipt.
 - AI GET /api/v1/internal/capabilities: reports that model calls and authoritative mutations are disabled.
 
-Each internal destination has a separate random token, supplied as INTERNAL_SERVICE_TOKEN inside its container. Constant-time Bearer checks enforce this local service boundary. Missing credentials/configuration fail closed. The browser and gateway receive no tokens. The smoke client is a trusted local operator holding the destination credentials.
+Each internal destination has a separate random token, supplied as INTERNAL_SERVICE_TOKEN inside its container. Constant-time Bearer checks enforce this local service boundary. Missing credentials/configuration fail closed. The browser receives no tokens. The gateway holds only Mortgage/Realty destination tokens and forwards them on fixed, policy-guarded metadata paths. The smoke client is a trusted local operator holding destination credentials.
 
-These credentials do not implement end-user authentication, identify callers individually, or establish tenant authority. Client tenant headers, event tenant/producer fields, and correlation IDs are not identity. The public gateway exposes no internal forwarding. No tenant route can be enabled before server-derived identity and membership exist.
+These credentials do not implement end-user authentication, identify callers individually, or establish tenant authority. Client tenant headers, event tenant/producer fields, and correlation IDs are not identity. The gateway exposes no arbitrary internal forwarding. Its product routes deny access until a verified resolver exists; buying Complete never bypasses permissions or authorizes automatic data sharing.
 
 The backend uses a separate standard bridge network, allowing loopback host probes on Docker Desktop. Only web/gateway join the edge network. Development HTTP and management ports bind to loopback; PostgreSQL and AMQP have no published ports. Traffic inside this local network is unencrypted. Future deployment must use private ingress, TLS, managed secrets, and approved per-caller workload authentication (for example managed identities). Do not treat this local credential arrangement as the production identity system.
 
@@ -58,9 +66,9 @@ AI owns no mortgage credentials and has no authoritative mutation endpoint. Futu
 
 ## Versioned events and delivery
 
-The strict Zod schema and inferred TypeScript type live in packages/contracts/src/index.ts. Its build generates the language-neutral schemas/synthetic-requested.v1.json. Future Python consumers must validate that schema or generate matching Pydantic types. AI currently consumes no events.
+Strict Zod schemas and inferred TypeScript types live in packages/contracts/src. Its build generates language-neutral schemas, including the unchanged synthetic-requested.v1.json. Future Python consumers must validate these schemas or generate matching Pydantic types. AI currently consumes no events.
 
-The only type/routing key is maestro.synthetic.requested.v1. The envelope contains eventId, eventVersion=1, occurredAt, correlationId, producer, tenant context, and strict synthetic data. Invalid fields/versions are rejected; AMQP messageId, correlationId, contentType, and type must match the envelope. Breaking changes require a new version.
+The only active type/routing key is maestro.synthetic.requested.v1. Its envelope contains eventId, eventVersion=1, occurredAt, correlationId, producer, tenant context, and strict synthetic data. Invalid fields/versions are rejected; AMQP messageId, correlationId, contentType, and type must match the envelope. Breaking changes require a new version. The future maestro.realty.transaction.milestone-recorded.v1 schema is contract-only; no Realty broker user, queue, or publisher is provisioned yet.
 
 The publisher uses persistent messages, durable exchanges/queues, mandatory routing, publisher confirms, and checks returned unroutable messages before returning success. A timeout is ambiguous; retry using the same event ID. No domain write accompanies publication. Before coupling an authoritative write with an event, introduce a transactional outbox in that service.
 
@@ -80,7 +88,7 @@ Permissions are provisioned only by bootstrap:
 
 - mortgage_publisher writes only maestro.events and the synthetic v1 topic key; cannot consume or configure topology.
 - integrations_consumer reads only the main queue and writes only retry/dead-letter exchanges; cannot configure topology.
-- AI and gateway have no AMQP credentials.
+- AI, Realty, and gateway have no AMQP credentials.
 
 Delivery is at least once with durable idempotent processing, not end-to-end exactly once. Future database effects must share a transaction with their inbox entry. Remote effects require provider idempotency/outbox/reconciliation; an inbox cannot make an external call atomic.
 

@@ -56,6 +56,9 @@ export class MortgageService implements OnModuleInit, OnModuleDestroy {
 export class MortgageController {
   constructor(private readonly service: MortgageService) {}
   @Get('health') health() { return this.service.health(); }
+  @Get('api/v1/internal/capabilities')
+  @UseGuards(ServiceTokenGuard)
+  capabilities() { return { product: 'mortgage', service: 'mortgage-core', customerDataEnabled: false }; }
   @Post('api/v1/internal/synthetic-events')
   @UseGuards(ServiceTokenGuard)
   publish(@Body() body: unknown) { return this.service.publish(body); }

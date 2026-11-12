@@ -60,6 +60,11 @@ jobs:
         shell: pwsh
         run: ./scripts/New-LocalSecrets.ps1
       - run: docker compose config --quiet
+      - name: Provision service ownership without resetting existing volumes
+        run: |
+          docker compose up --build --detach --wait --wait-timeout 240 postgres
+          docker compose exec -T postgres bash /opt/maestro/provision-realty.sh
+          docker compose exec -T postgres bash /opt/maestro/provision-realty.sh
       - run: docker compose up --build --detach --wait --wait-timeout 240
       - run: python scripts/smoke.py
       - run: python scripts/verify-isolation.py

@@ -21,3 +21,6 @@ export const syntheticEventSchema = z.strictObject({
   }),
 });
 export type SyntheticEventV1 = z.infer<typeof syntheticEventSchema>;
+
+export * from './products';
+export * from './realty-events';
