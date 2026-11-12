@@ -1,0 +1,21 @@
+{
+  "name": "maestro-ai",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "workspaces": [
+    "apps/web",
+    "apps/api-gateway",
+    "services/mortgage-core",
+    "services/integrations",
+    "packages/contracts"
+  ],
+  "scripts": {
+    "build:contracts": "npm run build --workspace @maestro/contracts",
+    "build": "npm run build:contracts && npm run build --workspace @maestro/api-gateway --workspace @maestro/mortgage-core --workspace @maestro/integrations --workspace @maestro/web",
+    "test": "npm run build:contracts && npm run test --workspaces --if-present",
+    "typecheck": "npm run build:contracts && npm run typecheck --workspaces --if-present"
+  }
+}

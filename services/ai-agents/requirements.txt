@@ -1,0 +1,5 @@
+-c constraints.txt
+fastapi==0.121.3
+uvicorn==0.38.0
+pydantic==2.12.4
+psycopg[binary]==3.2.12
